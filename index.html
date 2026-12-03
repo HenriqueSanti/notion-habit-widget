@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radar de Constância de Hábitos</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --text: #37352f;
+      --muted: #787774;
+      --border: #e9e9e7;
+      --btn-bg: #f7f6f3;
+      --btn-active: #10b981;
+      --btn-active-text: #ffffff;
+      --grid-color: rgba(55, 53, 47, 0.12);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #191919;
+        --text: #ebebeb;
+        --muted: #9b9b9b;
+        --border: #2f2f2f;
+        --btn-bg: #252525;
+        --btn-active: #10b981;
+        --btn-active-text: #ffffff;
+        --grid-color: rgba(235, 235, 235, 0.15);
+      }
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .title-group h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .title-group span { font-size: 12px; color: var(--muted); }
+    .filters { display: flex; gap: 6px; }
+    button {
+      background: var(--btn-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    button.active {
+      background: var(--btn-active);
+      color: var(--btn-active-text);
+      border-color: var(--btn-active);
+      font-weight: 500;
+    }
+    .chart-container {
+      position: relative;
+      flex: 1;
+      min-height: 280px;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-group">
+      <h2>Radar de Hábitos</h2>
+      <span id="subtitle">Carregando dados...</span>
+    </div>
+    <div class="filters">
+      <button onclick="loadData('week')" id="btn-week">7 dias</button>
+      <button onclick="loadData('month')" id="btn-month" class="active">30 dias</button>
+      <button onclick="loadData('year')" id="btn-year">1 ano</button>
+    </div>
+  </div>
+
+  <div class="chart-container">
+    <canvas id="habitChart"></canvas>
+  </div>
+
+  <script>
+    let chartInstance = null;
+
+    function getThemeColors() {
+      const isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      return {
+        textColor: isDark ? "#ebebeb" : "#37352f",
+        gridColor: isDark ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.10)"
+      };
+    }
+
+    async function loadData(period) {
+      document.querySelectorAll(".filters button").forEach(b => b.classList.remove("active"));
+      document.getElementById(`btn-${period}`).classList.add("active");
+      document.getElementById("subtitle").innerText = "Atualizando...";
+
+      try {
+        const res = await fetch(`/api/habits?period=${period}`);
+        const data = await res.json();
+
+        if (data.error) {
+          document.getElementById("subtitle").innerText = "Erro: " + data.error;
+          return;
+        }
+
+        document.getElementById("subtitle").innerText = 
+          `Constância em ${data.totalDays} dias registrados`;
+
+        renderChart(data.habits, data.totalDays);
+      } catch (err) {
+        document.getElementById("subtitle").innerText = "Falha na conexão com a API.";
+      }
+    }
+
+    function renderChart(habits, totalDays) {
+      const ctx = document.getElementById("habitChart").getContext("2d");
+      const theme = getThemeColors();
+
+      // Ordena alfabeticamente para os eixos do radar manterem posição fixa ao trocar de período
+      const fixedOrderHabits = [...habits].sort((a, b) => a.name.localeCompare(b.name));
+
+      const labels = fixedOrderHabits.map(h => `${h.name} (${h.percentage}%)`);
+      const values = fixedOrderHabits.map(h => h.percentage);
+
+      // Pontos em tons dinâmicos de verde conforme a taxa de constância
+      const pointColors = fixedOrderHabits.map(h => {
+        if (h.percentage < 40) return "#a7f3d0"; // Verde menta claro (baixa constância)
+        if (h.percentage < 75) return "#10b981"; // Verde esmeralda (média constância)
+        return "#047857";                        // Verde floresta intenso (alta constância)
+      });
+
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: "radar",
+        data: {
+          labels,
+          datasets: [{
+            label: "Constância (%)",
+            data: values,
+            fill: true,
+            backgroundColor: "rgba(16, 185, 129, 0.22)", // Preenchimento verde translúcido
+            borderColor: "#059669",                     // Linha principal verde esmeralda
+            borderWidth: 2,
+            pointBackgroundColor: pointColors,
+            pointBorderColor: "#ffffff",
+            pointBorderWidth: 1.5,
+            pointRadius: 5,
+            pointHoverRadius: 7
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => {
+                  const habit = fixedOrderHabits[ctx.dataIndex];
+                  return ` ${habit.percentage}% (${habit.count} de ${totalDays} dias)`;
+                }
+              }
+            }
+          },
+          scales: {
+            r: {
+              min: 0,
+              max: 100,
+              beginAtZero: true,
+              ticks: {
+                stepSize: 25,
+                display: false // Oculta os números internos da teia para manter o visual limpo
+              },
+              grid: {
+                color: theme.gridColor
+              },
+              angleLines: {
+                color: theme.gridColor
+              },
+              pointLabels: {
+                color: theme.textColor,
+                font: {
+                  size: 12,
+                  weight: "500"
+                }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    // Atualiza cores da grade automaticamente se mudar o tema do Notion/SO
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      const activeBtn = document.querySelector(".filters button.active");
+      const period = activeBtn ? activeBtn.id.replace("btn-", "") : "month";
+      loadData(period);
+    });
+
+    loadData("month");
+  </script>
+</body>
+</html>
